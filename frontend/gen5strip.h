@@ -195,19 +195,23 @@ inline float Round(Scene& sc, const ScreenImage& touch, const RoundButton& b, fl
 
 // The cursor's brackets (sprites, 16 x 16 at the corners of its box x0-x1, y0-y1 on the touch
 // screen, their outlines included) at the corners of the view's rectangle (x, y, w, h), 3 grid
-// pixels outside it, at the grid's scale s.
-inline void Brackets(Scene& sc, int x0, int y0, int x1, int y1, float x, float y, float w, float h, float s)
+// pixels outside it, at the grid's scale s. (mirrorRight: the right ones drawn as the left ones
+// turned over, as the game draws them, where other sprites are under the right ones: Boundless
+// Black 2's TERRAIN and WEATHER boxes, Black2FieldEffects.)
+inline void Brackets(Scene& sc, int x0, int y0, int x1, int y1, float x, float y, float w, float h, float s, bool mirrorRight = false)
 {
     for (int k = 0; k < 4; k++)
     {
         const bool right = k & 1, down = k & 2;
-        const int sx = std::clamp(right ? x1 - 14 : x0 - 1, 0, 240), sy = std::clamp(down ? y1 - 14 : y0 - 1, 0, 176);
+        const bool mirror = right && mirrorRight && x0 >= 1;
+        const int sx = std::clamp(right && !mirror ? x1 - 14 : x0 - 1, 0, 240), sy = std::clamp(down ? y1 - 14 : y0 - 1, 0, 176);
         // (The box's corner pixel on the rectangle's corner pixel, moved out.)
         const float cx = right ? x + w - s + 3 * s : x - 3 * s, cy = down ? y + h - s + 3 * s : y - 3 * s;
         Element e = Crop(1, sx, sy, 16, 16);
         e.scale = s;
-        e.dx = cx - ((right ? x1 : x0) - sx) * s;
+        e.dx = cx - ((right ? x1 : x0) - (mirror ? x1 - 14 : sx)) * s;
         e.dy = cy - ((down ? y1 : y0) - sy) * s;
+        e.flipX = mirror;
         e.drop = LAYER_BG0 | LAYER_BG1 | LAYER_BG2 | LAYER_BG3 | LAYER_BACKDROP;
         sc.items.push_back(e);
     }
@@ -241,7 +245,7 @@ struct CommandLook
 };
 
 // The four buttons for `look`, the grid's touch-screen pixel (x, y) at (left + x * s, top + y * s).
-inline void Commands(Scene& sc, const ScreenImage& touch, const CommandLook& look, float left, float top, float s)
+inline void Commands(Scene& sc, const ScreenImage& touch, const CommandLook& look, float left, float top, float s, bool mirrorRight = false)
 {
     const uint32_t* px = touch.pixels;
     const uint8_t* fl = touch.flags;
@@ -311,7 +315,7 @@ inline void Commands(Scene& sc, const ScreenImage& touch, const CommandLook& loo
         {
             float x, y, w, h;
             rect(on, x, y, w, h);
-            Brackets(sc, x0, y0, x1, y1, x, y, w, h, s);
+            Brackets(sc, x0, y0, x1, y1, x, y, w, h, s, mirrorRight);
         }
     }
     for (int i = 0; i < 4; i++)
@@ -456,6 +460,19 @@ inline void Black2MegaButton(Scene& sc, const ScreenImage& touch, int windowX, f
 // kept: an image the compositor reads as a screen of its own (its number `screen`), the tab's
 // pixels at the touch screen's places, the rest 0xFF00FF (not drawn). The view's width they take.
 struct KeptTab { uint32_t* pixels = nullptr; int screen = -1; bool valid = false; };
+// Whether one of those is in its place at x sx (163 or 211): a picture all sprite, and the tab's
+// left half (nothing else of the command menu is).
+inline bool Black2FieldEffect(const ScreenImage& touch, int sx)
+{
+    const uint8_t* fl = touch.flags;
+    if (!touch.pixels || !fl) return false;
+    auto obj = [&](int xx, int yy) { return LayerClass(fl[yy * 256 + xx]) == LAYER_OBJ; };
+    int sprite = 0, all = 0;
+    for (int yy = 31; yy < 51; yy += 2)
+        for (int xx = sx + 2; xx < sx + 38; xx += 2, all++) sprite += obj(xx, yy);
+    for (int xx = sx + 2; xx < sx + 20; xx += 2, all++) sprite += obj(xx, 24);
+    return sprite * 20 >= all * 19;
+}
 inline float Black2FieldEffects(Scene& sc, const ScreenImage& touch, float x, float y, float scale, KeptTab* kept = nullptr)
 {
     const uint32_t* px = touch.pixels;
@@ -467,12 +484,7 @@ inline float Black2FieldEffects(Scene& sc, const ScreenImage& touch, float x, fl
     float at = x;
     for (int sx : { 163, 211 })
     {
-        // (A picture all sprite, and the tab's left half: nothing else of the command menu is.)
-        int sprite = 0, all = 0;
-        for (int yy = 31; yy < 51; yy += 2)
-            for (int xx = sx + 2; xx < sx + 38; xx += 2, all++) sprite += obj(xx, yy);
-        for (int xx = sx + 2; xx < sx + 20; xx += 2, all++) sprite += obj(xx, 24);
-        if (sprite * 20 < all * 19) continue;
+        if (!Black2FieldEffect(touch, sx)) continue;
         auto piece = [&](int cx, int cy, int cw, int ch, int screen) {
             Element e = Crop(screen, cx, cy, cw, ch);
             e.scale = scale;
@@ -605,7 +617,10 @@ inline void Black2(Scene& sc, float viewRight, const ScreenImage* screens, bool 
         // as the moves are with nothing beside them: 113 at 0.44, smaller, to 0.36, where the
         // message leaves less room.
         const float s = std::clamp(room / 256, 0.36f, 0.44f);
-        Commands(sc, screens[1], Black2Commands(), right - 256 * s, 148 + (40 - 96 * s) / 2 - 32 * s, s);
+        // (The brackets on FIGHT!: the right ones turned over from the left ones where Boundless Black
+        // 2's right-hand TERRAIN or WEATHER box is under them.)
+        Commands(sc, screens[1], Black2Commands(), right - 256 * s, 148 + (40 - 96 * s) / 2 - 32 * s, s,
+                 Black2FieldEffect(screens[1], 211));
         return;
     }
     // The moves (127 x 44 each, at x 0 and 128, rows 34 and 82: name, type and PP), or the targets

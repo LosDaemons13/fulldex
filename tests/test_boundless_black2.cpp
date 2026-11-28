@@ -132,6 +132,31 @@ static void FieldEffects()
     assert(Gen5Strip::Black2FieldEffects(empty, plain.Image(), 0, 2, 1.0f, &kept) == 0 && empty.items.empty());
 }
 
+// The strip's FIGHT! brackets: the right ones turned over from the left ones while a box is under them.
+static void FightBrackets()
+{
+    Screen top, touch;
+    touch.Fill(30, 140, 50, 175, 0xFBCB28, LAYER_BG0);
+    touch.Fill(118, 150, 136, 185, 0x20A2FB, LAYER_BG0);
+    touch.Fill(206, 140, 226, 175, 0x71DB30, LAYER_BG0);
+    for (int x : { 2, 253 })
+        for (int y : { 22, 138 }) touch.Fill(x, y, x, y, 0xC31028, LAYER_OBJ);
+    auto bracketAt = [](const Scene& sc, int sx, bool flipped) {
+        for (const Element& e : sc.items)
+            if (e.screen == 1 && e.sx == sx && e.sy == 21 && e.sw == 16 && e.sh == 16 && e.flipX == flipped) return true;
+        return false;
+    };
+    ScreenImage plain[2] = { top.Image(), touch.Image() };
+    Scene before;
+    Gen5Strip::Black2(before, 290, plain, false, {});
+    assert(bracketAt(before, 1, false) && bracketAt(before, 239, false));
+    touch.Fill(211, 20, 250, 52, 0x204979, LAYER_OBJ);
+    ScreenImage withBox[2] = { top.Image(), touch.Image() };
+    Scene after;
+    Gen5Strip::Black2(after, 290, withBox, false, {});
+    assert(bracketAt(after, 1, false) && bracketAt(after, 1, true) && !bracketAt(after, 239, false));
+}
+
 // The DexNav's search on the touch screen: a panel in the overworld's upper right corner.
 static void DexNavSearch()
 {
@@ -243,6 +268,7 @@ int main()
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
     MegaButton();
     FieldEffects();
+    FightBrackets();
     DexNavSearch();
     LaterPokemon();
     std::printf("PASS: Boundless Black 2's mega button, terrain and weather, DexNav search and later Pokemon\n");
