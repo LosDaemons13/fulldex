@@ -393,6 +393,132 @@ inline const BelowButton& Black2Back()
     return b;
 }
 
+// Boundless Black 2's Mega Evolution button (a hack of Black 2, the button its own): its Key Stone,
+// a sphere drawn on BG2 in a 32 x 32 window below the moves (x 112-143, rows 144-175; x 144-175 in a
+// double battle), on the dark of the touch screen's Ball (0x383838), grey until it is pressed (Y,
+// or a tap on it) and in colours while the Pokemon is to Mega Evolve. Its window's left edge, -1
+// when it is not there (no other screen has BG2 there: the moves' words are above it).
+inline int Black2Mega(const ScreenImage& touch)
+{
+    const uint8_t* fl = touch.flags;
+    if (!fl) return -1;
+    for (int x : { 112, 144 })
+        if (LayerClass(fl[150 * 256 + x + 16]) == LAYER_BG2 && LayerClass(fl[166 * 256 + x + 16]) == LAYER_BG2 &&
+            LayerClass(fl[158 * 256 + x + 4]) == LAYER_BG2 && LayerClass(fl[158 * 256 + x + 27]) == LAYER_BG2)
+            return x;
+    return -1;
+}
+
+// That button at the right end of the moves as the strip draws them, as Heartfelt Gold's is
+// (HeartGold and SoulSilver's strip): a rounded button in the Ball's dark as tall as their two rows
+// (x, y, w, h in the view), the sphere in its middle without the dark around it, at most as large as
+// leaves it 3 grid pixels clear of the button's sides (s: the grid's scale). A click on it goes to
+// the game's button.
+inline void Black2MegaButton(Scene& sc, const ScreenImage& touch, int windowX, float x, float y, float w, float h, float s)
+{
+    const uint32_t* px = touch.pixels;
+    unsigned r = 0, g = 0, bl = 0;
+    for (int j = 0; j < 2; j++)
+        for (int i = 0; i < 2; i++)
+        {
+            const uint32_t c = px[(144 + j) * 256 + windowX + i];
+            r += (c >> 16) & 0xFF;
+            g += (c >> 8) & 0xFF;
+            bl += c & 0xFF;
+        }
+    Element e = FillRect(x, y, 1000, (int)std::lround(1000 * h / w), (r / 4) << 16 | (g / 4) << 8 | (bl / 4));
+    e.scale = w / 1000;
+    e.border = true;
+    e.borderColor = 0xC3C3C3;
+    e.borderRadius = 2.5f;
+    sc.items.push_back(e);
+    Element k = Crop(1, windowX, 144, 32, 32);
+    k.scale = std::min({ 2.0f * s, (w - 6 * s) / 32, (h - 6 * s) / 32 });
+    k.dx = x + (w - 32 * k.scale) / 2;
+    k.dy = y + (h - 32 * k.scale) / 2;
+    k.drop = LAYER_BG0 | LAYER_BG1 | LAYER_BG3 | LAYER_OBJ | LAYER_BACKDROP;
+    sc.items.push_back(k);
+    const int t[4] = { windowX + 2, 146, 28, 28 };
+    TouchArea(sc, t, x, y, w, h);
+}
+
+// Boundless Black 2's TERRAIN and WEATHER (a hack of Black 2: a battle's terrain and weather shown
+// on the command menu's touch screen, in its upper right corner over the Ball): each a tab with its
+// name (rows 20-27) over a picture of it (rows 29-52), sprites 40 x 33, right-aligned in two places 48
+// pixels apart (x 211-250: the one alone, or WEATHER; x 163-202: TERRAIN beside it). Drawn at the
+// view's (x, y) instead, at `scale`, left to right as the touch screen has them, as Ultra Sun and Ultra
+// Moon's weather is drawn in the corner of the screen; a click on one goes to the game's.
+// The cursor's top right bracket on FIGHT! (where the cursor is at the start of every turn; it
+// pulses, 2 pixels each way) covers the right one's tab from x 239, the end of its word, and the
+// picture's corner below from x 246: the tab's end (x 239-250, rows 20-28) is drawn from `kept`
+// instead, the tab as it was when the cursor was elsewhere, while the rest of its word is the same
+// (else it is left dark), and the bracket's red, pink, grey and white are left out of the corner.
+// kept: an image the compositor reads as a screen of its own (its number `screen`), the tab's
+// pixels at the touch screen's places, the rest 0xFF00FF (not drawn). The view's width they take.
+struct KeptTab { uint32_t* pixels = nullptr; int screen = -1; bool valid = false; };
+inline float Black2FieldEffects(Scene& sc, const ScreenImage& touch, float x, float y, float scale, KeptTab* kept = nullptr)
+{
+    const uint32_t* px = touch.pixels;
+    const uint8_t* fl = touch.flags;
+    if (!px || !fl) return 0;
+    auto obj = [&](int xx, int yy) { return LayerClass(fl[yy * 256 + xx]) == LAYER_OBJ; };
+    const uint32_t none = 0xFF00FF;
+    auto tab = [&](int xx, int yy) { return obj(xx, yy) ? px[yy * 256 + xx] & 0xFFFFFF : none; };
+    float at = x;
+    for (int sx : { 163, 211 })
+    {
+        // (A picture all sprite, and the tab's left half: nothing else of the command menu is.)
+        int sprite = 0, all = 0;
+        for (int yy = 31; yy < 51; yy += 2)
+            for (int xx = sx + 2; xx < sx + 38; xx += 2, all++) sprite += obj(xx, yy);
+        for (int xx = sx + 2; xx < sx + 20; xx += 2, all++) sprite += obj(xx, 24);
+        if (sprite * 20 < all * 19) continue;
+        auto piece = [&](int cx, int cy, int cw, int ch, int screen) {
+            Element e = Crop(screen, cx, cy, cw, ch);
+            e.scale = scale;
+            e.dx = at + (cx - sx) * scale;
+            e.dy = y + (cy - 20) * scale;
+            e.drop = screen == 1 ? LAYER_BG0 | LAYER_BG1 | LAYER_BG2 | LAYER_BG3 | LAYER_BACKDROP : 0;
+            sc.items.push_back(e);
+            return &sc.items.back();
+        };
+        bool bracket = false;
+        for (int yy = 20; yy <= 31 && sx == 211 && !bracket; yy++)
+            for (int xx = 239; xx < 256 && !bracket; xx++) bracket = obj(xx, yy) && (px[yy * 256 + xx] & 0xFFFFFF) == 0xC31028;
+        if (!bracket)
+        {
+            piece(sx, 20, 40, 33, 1);
+            if (sx == 211 && kept && kept->pixels)
+            {
+                for (int yy = 20; yy <= 28; yy++)
+                    for (int xx = 211; xx <= 250; xx++) kept->pixels[yy * 256 + xx] = tab(xx, yy);
+                kept->valid = true;
+            }
+        }
+        else
+        {
+            piece(211, 20, 28, 33, 1);
+            piece(239, 29, 7, 24, 1);
+            Element* corner = piece(246, 29, 5, 24, 1);
+            corner->keys[0] = 0xC31028; corner->keys[1] = 0xEB7192; corner->keys[2] = 0x828282; corner->keys[3] = 0xF3F3FB;
+            bool same = kept && kept->pixels && kept->valid && kept->screen >= 0;
+            for (int yy = 20; yy <= 27 && same; yy++)
+                for (int xx = 211; xx <= 238 && same; xx++) same = kept->pixels[yy * 256 + xx] == tab(xx, yy);
+            if (same) piece(239, 20, 12, 9, kept->screen)->keys[0] = none;
+            else
+            {
+                Element dark = FillRect(at + 28 * scale, y, 10, 8, 0x202020);
+                dark.scale = scale;
+                sc.items.push_back(dark);
+            }
+        }
+        const int t[4] = { sx, 20, 40, 33 };
+        TouchArea(sc, t, at, y, 40 * scale, 33 * scale);
+        at += 48 * scale;
+    }
+    return at > x ? at - x - 8 * scale : 0;
+}
+
 // Black and White's command menu (Commands): the FIGHT! lens (x 51-204, rows 63-112, inside
 // 0x413030, its label x 101-154, rows 82-92, outlined in black on it: drawn whole) and the octagons
 // of BAG, RUN and POKEMON (the dotted grey, 0x383838 to 0x494949, outlined in white, 0xFBFBFB, as
@@ -466,7 +592,7 @@ inline void Black2(Scene& sc, float viewRight, const ScreenImage* screens, bool 
         if (!commands && !buttons) return;
         grid = buttons;
     }
-    const float right = viewRight - 2;
+    float right = viewRight - 2;
     // The buttons are drawn smaller where they would reach the message (a long name on a narrow
     // view): at least 4 pixels clear of it.
     const float room = right - (MessageEnd(screens[0]) + 4);
@@ -495,16 +621,24 @@ inline void Black2(Scene& sc, float viewRight, const ScreenImage* screens, bool 
     else if (layer(39, 175) == LAYER_BG0) below[n++] = &Black2Turn(0);
     if (layer(120, 175) == LAYER_BG0) below[n++] = &Black2Turn(1);
     const bool back = layer(216, 175) == LAYER_BG0;
+    // (Boundless Black 2's Mega Evolution button, at the right end: Black2Mega.)
+    const int mega = Black2Mega(screens[1]), megaWidth = 56;
     const float gap = 3;
     auto fit = [&](bool withBack) {
         float w = 256, k = 0;
         for (int i = 0; i < n; i++) { w += below[i]->width; k++; }
         if (withBack) { w += Black2Back().width; k++; }
+        if (mega >= 0) { w += megaWidth; k++; }
         return (room - gap * k) / w;
     };
     const bool drawBack = back && (fit(true) >= 0.36f || !fl);
     const float s = std::max(0.36f, std::min(0.44f, fit(drawBack)));
     if (drawBack) below[n++] = &Black2Back();
+    if (mega >= 0)
+    {
+        Black2MegaButton(sc, screens[1], mega, right - megaWidth * s, 148 + (40 - 96 * s) / 2 + 3 * s, megaWidth * s, 90 * s, s);
+        right -= megaWidth * s + gap;
+    }
     const float left = right - 256 * s, top = 148 + (40 - 96 * s) / 2 - 32 * s;
     Element buttons = Crop(1, 0, 32, 256, 96);
     buttons.scale = s;

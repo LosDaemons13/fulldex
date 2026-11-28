@@ -283,6 +283,9 @@ static std::set<uint32_t> g_sceneShots;
 // already scrolled off them (pickScene). Drawn as screens 2 and 3.
 static uint32_t g_dexCover[2][256 * 192];
 static bool g_dexCoverKept = false;
+// (Boundless Black 2's right-hand TERRAIN or WEATHER tab as it was without the cursor over it, read by
+// the compositor as screen 7: Gen5Strip::Black2FieldEffects.)
+static uint32_t g_keptTab[256 * 192];
 // Its list page as last shown (both screens), with its paper and ruling: what the cover uncovers
 // as it slides away is laid out as the list page, and the screens only show the part of it that
 // has come onto them. Drawn as screens 4 and 5.
@@ -2310,9 +2313,20 @@ int main(int argc, char** argv)
     }
     // The cartridge has its own copy now; Black 2's ROM is about 300 MB, which counts on the Switch.
     const int companionRevision=rom.size()>0x1E?rom[0x1E]:-1;
-    Companion::Profile companionProfile=Companion::ProfileFor(gameCode,companionRevision);
+    // (A hack with a code of its own, Boundless Black 2's, read as its game: Black 2's save and text.)
+    const std::string companionCode=OwnCodeHackBase(gameCode)?OwnCodeHackBase(gameCode):gameCode;
+    Companion::Profile companionProfile=Companion::ProfileFor(companionCode,companionRevision);
     Companion::Metadata companionMetadata;
-    companionMetadata.Load(rom,gameCode,companionProfile);
+    companionMetadata.Load(rom,companionCode,companionProfile);
+    // (A Black 2 hack with more Pokemon, as Boundless Black 2: its Pokemon to its highest, the later
+    // ones' Pokedex flags where it keeps them.)
+    if(companionMetadata.gen5&&!companionMetadata.gen5National.empty())
+    {
+        companionProfile.maxSpecies=companionMetadata.gen5Max;
+        companionProfile.dexExtra=companionMetadata.gen5DexExtra;companionProfile.dexExtraState=companionMetadata.gen5DexExtraState;
+        companionProfile.dexExtraFirst=companionMetadata.gen5First;companionProfile.dexExtraBytes=companionMetadata.gen5DexExtraBytes;
+        fprintf(stderr,"[companion] %d Pokemon (to %d), the later ones from %d: flags at %08X, icons from %d, pictures from %d\n",(int)companionMetadata.gen5National.size(),companionMetadata.gen5Max,companionMetadata.gen5First,(unsigned)companionMetadata.gen5DexExtra,companionMetadata.gen5IconBase,companionMetadata.gen5PictureBase);
+    }
     // (A hack with its text laid out otherwise (Origin HeartGold): the companion off, not misread.)
     if(companionMetadata.unreadable){companionProfile.supported=false;fprintf(stderr,"[companion] this ROM's text is not where %s keeps it (a hack built another way): the companion is off\n",gameCode.c_str());}
     // (An HG-Engine hack, as Heartfelt: its own save layout; companion_data.h UseHgEngineSave.)
@@ -3872,10 +3886,10 @@ int main(int argc, char** argv)
         // player's HP box (whose numbers end at y 132), over the empty right part of the
         // message box, keeping the game's own arrangement so that the D-pad moves the
         // highlight where it looks like it should.
-        auto cornerPanel = [&](Element crop, float scale) {
+        auto cornerPanel = [&](Element crop, float scale, float inset = 0) { // (inset: room left at its right)
             const float pad = 2;
             const float w = crop.sw * scale, h = crop.sh * scale;
-            const float x = (wideView ? 128 + viewWidth / 2 : 256.0f) - w - pad - 2;
+            const float x = (wideView ? 128 + viewWidth / 2 : 256.0f) - w - pad - 2 - inset;
             const float y = 192 - h - pad - 1;
             sc.items.push_back(FillRect(x - pad, y - pad, (int)(w + 2 * pad), (int)(h + 2 * pad), 0x14141C));
             sc.items.back().border = true;
@@ -4316,6 +4330,15 @@ int main(int argc, char** argv)
                 funcWatch.Ran(bw2.battleCommand, 4) || funcWatch.Ran(bw2.battleTarget, 4));
             if (!wideView && style != 1) style = 0;
             if (wideView && screens && !bw1.on && kind == 2 && style == 0) style = 2;
+            // Boundless Black 2's TERRAIN and WEATHER, on the command menu's touch screen
+            // (Gen5Strip::Black2FieldEffects): in the view's upper left corner, as Ultra Sun and
+            // Ultra Moon's weather, above the foe's box in a single battle (its piece from row 26),
+            // right of the foes' boxes in the others (theirs x 0-123).
+            if (command && screens && !bw1.on)
+            {
+                static Gen5Strip::KeptTab keptTab{ g_keptTab, 7 };
+                Gen5Strip::Black2FieldEffects(sc, screens[1], (wideView ? viewLeft : 0) + (kind == 2 ? 126 : 3), 2, 0.72f, &keptTab);
+            }
             if (strip)
             {
                 // Where the parties' rows of balls go (Gen5Strip::PartyRows), where the boxes were
@@ -4346,17 +4369,27 @@ int main(int argc, char** argv)
             else if ((moves || command || target) && style == 2)
             {
                 // PANEL: the corner panel's piece as tall as the message box (rows 147-189),
-                // against the view's right edge.
+                // against the view's right edge. (Boundless Black 2's Mega Evolution button at its
+                // right end, as on STRIP: Gen5Strip::Black2Mega.)
                 Element c = moves ? Crop(1, 0, 30, 256, 98) : target ? Crop(1, 0, 22, 256, 110) : Crop(1, 0, 78, 256, 114);
                 c.scale = 43.0f / c.sh;
-                c.dx = viewRight - 2 - c.sw * c.scale;
+                const int mega = moves && screens ? Gen5Strip::Black2Mega(screens[1]) : -1;
+                const float megaW = mega >= 0 ? 56 * c.scale : 0;
+                c.dx = viewRight - 2 - c.sw * c.scale - (mega >= 0 ? megaW + 3 : 0);
                 c.dy = 147;
                 c.border = true;
                 sc.items.push_back(c);
+                if (mega >= 0) Gen5Strip::Black2MegaButton(sc, screens[1], mega, viewRight - 2 - megaW, 147, megaW, 43, c.scale);
             }
             else if (style == 1) {} // (STRIP between two menus: nothing)
             else if (moves)
-                cornerPanel(Crop(1, 0, 30, 256, 98), 0.5f);   // the four moves, two by two (49 high)
+            {
+                // (Boundless Black 2's Mega Evolution button at the right end, the moves left of it.)
+                const int mega = screens ? Gen5Strip::Black2Mega(screens[1]) : -1;
+                const float megaW = 56 * 0.5f, edge = wideView ? 128 + viewWidth / 2 : 256.0f;
+                cornerPanel(Crop(1, 0, 30, 256, 98), 0.5f, mega >= 0 ? megaW + 4 : 0); // the four moves, two by two (49 high)
+                if (mega >= 0) Gen5Strip::Black2MegaButton(sc, screens[1], mega, edge - 2 - 2 - megaW, 192 - 49 - 2 - 1, megaW, 49, 0.5f);
+            }
             else if (command)
                 cornerPanel(Crop(1, 0, 78, 256, 114), 0.44f); // FIGHT above BAG, RUN and POKEMON (50 high)
             else if (target)
@@ -4432,6 +4465,8 @@ int main(int argc, char** argv)
             only("top", 0);
             sc.wide = worldWide;
             sc.weatherObj = weatherParticles();
+            // (Boundless Black 2's DexNav search: what it is searching for, from the touch screen.)
+            DexNavSearchPieces(sc, wideView, viewRight, screens);
         }
         else if (funcWatch.Ran(bw2.bag, 2))
             sc = BagScene(viewWidth, screens);
@@ -7318,7 +7353,7 @@ int main(int argc, char** argv)
                 const bool caught = snap.dexReady && dexId < (int)snap.caught.size() && snap.caught[dexId];
                 Menu::CompanionView::DexEntry e;
                 e.id = id; e.seen = seen; e.caught = caught;
-                if (companionMetadata.engine.on) e.number = companionMetadata.DexNumber(id);
+                if (companionMetadata.engine.on || !companionMetadata.gen5National.empty()) e.number = companionMetadata.DexNumber(id);
                 e.hidden = !seen && !companionRevealed.count(id);
                 e.name = title(species(id));
                 companionMetadata.MonIcon(id, false, e.icon);
@@ -7326,7 +7361,7 @@ int main(int argc, char** argv)
                 {
                     e.type1 = companionMetadata.Type(id, 0);
                     e.type2 = companionMetadata.Type(id, 1);
-                    if (id < (int)companionMetadata.descriptions.size()) e.desc = companionMetadata.descriptions[id];
+                    e.desc = companionMetadata.Description(id);
                     for (char& ch : e.desc) if (ch == '\n' || ch == '\r') ch = ' ';
                     if (id < (int)companionMetadata.personal.size() && companionMetadata.personal[id].size() >= 6)
                         for (int i = 0; i < 6; i++) e.base[i] = companionMetadata.personal[id][i];
@@ -9485,7 +9520,7 @@ int main(int argc, char** argv)
         SDL_Rect rects[2] {};
         const u32* top = nullptr;
         const u32* bot = nullptr;
-        ScreenImage screens[7] {}; // (2 to 5: g_dexCover and g_dexPages; 6: BATTLE BUTTONS SUN AND MOON's words)
+        ScreenImage screens[8] {}; // (2 to 5: g_dexCover and g_dexPages; 6: BATTLE BUTTONS SUN AND MOON's words; 7: g_keptTab)
         Scene scene;
         WideImage wide;
         bool battleRender = false; // the widened battle picture is still to be made (BattleRender)
@@ -13986,7 +14021,7 @@ int main(int argc, char** argv)
         auto& renderer2d = static_cast<GPU2D::SoftRenderer&>(nds->GPU.GetRenderer2D());
         const int topUnit = topUnitOf();
         SmButtonsArt::Ensure(UiLang::lang);
-        ScreenImage screenImages[7] = {
+        ScreenImage screenImages[8] = {
             { top, renderer2d.LayerFlags[topUnit], renderer2d.EdgeColour[topUnit], renderer2d.EdgeBlend[topUnit], renderer2d.EdgeFlat[topUnit] },
             { bot, renderer2d.LayerFlags[1 - topUnit], renderer2d.EdgeColour[1 - topUnit], renderer2d.EdgeBlend[1 - topUnit], renderer2d.EdgeFlat[1 - topUnit] },
             { g_dexCover[0], nullptr },
@@ -13994,6 +14029,7 @@ int main(int argc, char** argv)
             { g_dexPages[0], nullptr },
             { g_dexPages[1], nullptr },
             { SmButtonsArt::Pixels(), nullptr },
+            { g_keptTab, nullptr },
         };
         bool appBottom = false;
         for (const RcApp* app : focus.bottomApps)
@@ -15848,7 +15884,7 @@ int main(int argc, char** argv)
             job.rects[1] = rects[1];
             job.top = top;
             job.bot = bot;
-            for (int s = 0; s < 7; s++) job.screens[s] = screenImages[s];
+            for (int s = 0; s < 8; s++) job.screens[s] = screenImages[s];
             job.scene = scene;
             job.wide = wideImage;
             job.battleRender = battleRenderLater;
