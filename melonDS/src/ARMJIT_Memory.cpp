@@ -16,6 +16,15 @@
     with melonDS. If not, see http://www.gnu.org/licenses/.
 */
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+#define SSR_IOS_JITMEM 1
+#else
+#define SSR_IOS_JITMEM 0
+#endif
+
 #if defined(__SWITCH__)
 // ssrecomp: melonDS 1.1's Switch code for fast memory had not been kept up to date with the
 // rest of the JIT (it would not build). It is redone here after RSDuck's Switch port of
@@ -869,6 +878,18 @@ ARMJIT_Memory::ARMJIT_Memory(melonDS::NDS& nds) : NDS(nds)
         // old Windows version
         MemoryBase = new u8[MemoryTotalSize];
     }
+#elif SSR_IOS_JITMEM
+    // ssrecomp: iOS lets no app use shm_open, and Apple systems have no fast memory here
+    // (IsFastMemSupported): the DS's memory is plain memory, as on the Switch without fast memory.
+    MemoryBase = (u8*)mmap(nullptr, MemoryTotalSize, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (MemoryBase == MAP_FAILED)
+    {
+        fprintf(stderr, "[jit] iOS: no memory for the DS (%s)\n", strerror(errno));
+        MemoryBase = nullptr;
+    }
+    else
+        fprintf(stderr, "[jit] iOS: DS memory at %p (%u MB)\n", (void*)MemoryBase, (unsigned)(MemoryTotalSize >> 20));
+    fflush(stderr);
 #else
     MemoryBase = (u8*)mmap(nullptr, VirtmemAreaSize, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
 
@@ -907,6 +928,9 @@ ARMJIT_Memory::ARMJIT_Memory(melonDS::NDS& nds) : NDS(nds)
 #endif
 #if defined(__SWITCH__)
     // (FastMem9Start and FastMem7Start are set by SetUpSwitchFastMem.)
+#elif SSR_IOS_JITMEM
+    FastMem9Start = nullptr;
+    FastMem7Start = nullptr;
 #else
     FastMem9Start = MemoryBase+MemoryTotalSize;
     FastMem7Start = static_cast<u8*>(FastMem9Start)+AddrSpaceSize;
@@ -951,6 +975,9 @@ ARMJIT_Memory::~ARMJIT_Memory() noexcept
     {
         delete[] MemoryBase;
     }
+#elif SSR_IOS_JITMEM
+    if (MemoryBase) munmap(MemoryBase, MemoryTotalSize);
+    MemoryBase = nullptr;
 #else
     if (MemoryBase)
     {

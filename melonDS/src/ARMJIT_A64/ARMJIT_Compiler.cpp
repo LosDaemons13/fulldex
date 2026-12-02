@@ -646,6 +646,10 @@ Compiler::Compiler(melonDS::NDS& nds) : Arm64Gen::ARM64XEmitter(), NDS(nds)
     JitMemMainSize -= JitMemSecondarySize;
 
     SetCodeBase((u8*)GetRWPtr(), (u8*)GetRXPtr());
+#ifdef SSR_IOS_JIT
+    fprintf(stderr, "[jit] iOS: compiler ready\n");
+    fflush(stderr);
+#endif
 }
 
 Compiler::~Compiler()
