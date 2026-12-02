@@ -245,7 +245,8 @@ struct CommandLook
 };
 
 // The four buttons for `look`, the grid's touch-screen pixel (x, y) at (left + x * s, top + y * s).
-inline void Commands(Scene& sc, const ScreenImage& touch, const CommandLook& look, float left, float top, float s, bool mirrorRight = false)
+inline void Commands(Scene& sc, const ScreenImage& touch, const CommandLook& look, float left, float top, float s,
+                     bool mirrorRight = false, bool boundedIcons = false)
 {
     const uint32_t* px = touch.pixels;
     const uint8_t* fl = touch.flags;
@@ -271,8 +272,10 @@ inline void Commands(Scene& sc, const ScreenImage& touch, const CommandLook& loo
     // battle, the player's row of balls starting at row 127).
     int ix0 = 256, iy0 = 192, ix1 = -1, iy1 = -1;
     if (fl)
-        for (int y = 100; y < 127; y++)
-            for (int x = 60; x < 197; x++)
+        // Boundless can show unrelated sprites on the outskirts of this crop.
+        // Limit the source to the actual badge row; button geometry is unchanged.
+        for (int y = boundedIcons ? 109 : 100; y < (boundedIcons ? 126 : 127); y++)
+            for (int x = boundedIcons ? 78 : 60; x < (boundedIcons ? 177 : 197); x++)
                 if (LayerClass(fl[y * 256 + x]) == LAYER_OBJ)
                 {
                     ix0 = std::min(ix0, x); iy0 = std::min(iy0, y);
@@ -578,7 +581,8 @@ inline const BelowButton& BlackBack()
 // screen has below them (back, SHIFT, the rotation's) beside them. viewRight: the right edge of the view; grid: the moves or targets
 // rather than the command menu, when the touch screen's layers cannot tell; party: where the
 // parties' rows of balls go.
-inline void Black2(Scene& sc, float viewRight, const ScreenImage* screens, bool grid, const PartyPlaces& party)
+inline void Black2(Scene& sc, float viewRight, const ScreenImage* screens, bool grid, const PartyPlaces& party,
+                   bool targetActive = false, bool boundedIcons = false, bool showMega = true)
 {
     // Which menu the touch screen shows, by the layers at a few places: the command menu's
     // banners (BG0: BAG, RUN, POKEMON) and the inside of the FIGHT! plate above its banner (the
@@ -601,8 +605,11 @@ inline void Black2(Scene& sc, float viewRight, const ScreenImage* screens, bool 
         const bool buttons = layer(40, 74) == LAYER_BG1 && layer(216, 74) == LAYER_BG1 &&
                              layer(40, 120) == LAYER_BG1 && layer(216, 120) == LAYER_BG1 &&
                              layer(0, 80) == LAYER_BACKDROP && layer(255, 80) == LAYER_BACKDROP;
-        if (!commands && !buttons) return;
-        grid = buttons;
+        // A target can use different layers than a move; the game's own
+        // active target poll is a better signal than those four pixels.
+        const bool targetGrid = targetActive && !commands && screens[1].pixels && !OneColour(screens[1]);
+        if (!commands && !buttons && !targetGrid) return;
+        grid = buttons || targetGrid;
     }
     float right = viewRight - 2;
     // The buttons are drawn smaller where they would reach the message (a long name on a narrow
@@ -617,10 +624,10 @@ inline void Black2(Scene& sc, float viewRight, const ScreenImage* screens, bool 
         // as the moves are with nothing beside them: 113 at 0.44, smaller, to 0.36, where the
         // message leaves less room.
         const float s = std::clamp(room / 256, 0.36f, 0.44f);
-        // (The brackets on FIGHT!: the right ones turned over from the left ones where Boundless Black
-        // 2's right-hand TERRAIN or WEATHER box is under them.)
+        // (Mirror the right-hand FIGHT! brackets where the TERRAIN/WEATHER tab is under them;
+        // use only the doubles icon row for the other sprites copied onto this button.)
         Commands(sc, screens[1], Black2Commands(), right - 256 * s, 148 + (40 - 96 * s) / 2 - 32 * s, s,
-                 Black2FieldEffect(screens[1], 211));
+                 (showMega || boundedIcons) && Black2FieldEffect(screens[1], 211), boundedIcons);
         return;
     }
     // The moves (127 x 44 each, at x 0 and 128, rows 34 and 82: name, type and PP), or the targets
@@ -637,7 +644,7 @@ inline void Black2(Scene& sc, float viewRight, const ScreenImage* screens, bool 
     if (layer(120, 175) == LAYER_BG0) below[n++] = &Black2Turn(1);
     const bool back = layer(216, 175) == LAYER_BG0;
     // (Boundless Black 2's Mega Evolution button, at the right end: Black2Mega.)
-    const int mega = Black2Mega(screens[1]), megaWidth = 56;
+    const int mega = showMega && !targetActive ? Black2Mega(screens[1]) : -1, megaWidth = 56;
     const float gap = 3;
     auto fit = [&](bool withBack) {
         float w = 256, k = 0;

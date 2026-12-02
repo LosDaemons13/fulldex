@@ -62,6 +62,14 @@ static void MegaButton()
     assert(moves);
     // (Right of the moves, inside the view.)
     assert(key->dx > moves->dx + 256 * moves->scale && key->dx + 32 * key->scale <= 290);
+    // (Keep the move/target geometry the same when the game is already polling for a target:
+    // the prior move menu's stone can still be present in the background.)
+    Scene targeting;
+    Gen5Strip::Black2(targeting, 290, screens, true, {}, true, true);
+    assert(!Count(targeting, 1, 112, 144, 32, 32));
+    const Element* targets = Find(targeting, 1, 0, 32, 256, 96);
+    const Element* plainMoves = Find(plain, 1, 0, 32, 256, 96);
+    assert(targets && plainMoves && targets->dx == plainMoves->dx && targets->scale == plainMoves->scale);
     // A double battle's: 32 pixels right.
     Screen twin = touch;
     twin.Fill(114, 146, 141, 173, 0x383838, 0x00);
