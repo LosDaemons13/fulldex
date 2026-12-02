@@ -3931,6 +3931,7 @@ int main(int argc, char** argv)
         }
         return sc;
     };
+    Gen5Strip::Black2MegaNav bw2MegaNav;
     auto pickSceneBw2 = [&](float viewWidth, const ScreenImage* screens) {
         g_ptDexBtns = false;
         Scene sc;
@@ -4443,7 +4444,7 @@ int main(int argc, char** argv)
                     }
                 }
                 Gen5Strip::Black2(sc, wideView ? viewRight : 256, screens, moves || target || !command, party,
-                    boundlessTarget, boundlessPresentation, boundlessPresentation && !target);
+                    boundlessTarget, boundlessPresentation, boundlessPresentation && !target, bw2MegaNav.focused);
             }
             else if ((moves || command || target) && style == 2)
             {
@@ -4458,7 +4459,7 @@ int main(int argc, char** argv)
                 c.dy = 147;
                 c.border = true;
                 sc.items.push_back(c);
-                if (mega >= 0) Gen5Strip::Black2MegaButton(sc, screens[1], mega, viewRight - 2 - megaW, 147, megaW, 43, c.scale);
+                if (mega >= 0) Gen5Strip::Black2MegaButton(sc, screens[1], mega, viewRight - 2 - megaW, 147, megaW, 43, c.scale, bw2MegaNav.focused);
             }
             else if (style == 1) {} // (STRIP between two menus: nothing)
             else if (moves && !target)
@@ -4467,7 +4468,7 @@ int main(int argc, char** argv)
                 const int mega = boundlessPresentation && screens ? Gen5Strip::Black2Mega(screens[1]) : -1;
                 const float megaW = 56 * 0.5f, edge = wideView ? 128 + viewWidth / 2 : 256.0f;
                 cornerPanel(Crop(1, 0, 30, 256, 98), 0.5f, mega >= 0 ? megaW + 4 : 0); // the four moves, two by two (49 high)
-                if (mega >= 0) Gen5Strip::Black2MegaButton(sc, screens[1], mega, edge - 2 - 2 - megaW, 192 - 49 - 2 - 1, megaW, 49, 0.5f);
+                if (mega >= 0) Gen5Strip::Black2MegaButton(sc, screens[1], mega, edge - 2 - 2 - megaW, 192 - 49 - 2 - 1, megaW, 49, 0.5f, bw2MegaNav.focused);
             }
             else if (target)
                 cornerPanel(Crop(1, 0, 22, 256, 110), 0.45f); // the targets (50 high)
@@ -13097,6 +13098,29 @@ int main(int argc, char** argv)
                 }
                 else if (touchAt(cursorX, cursorY, touchX, touchY)) touching = true;
             }
+        }
+
+        // Mega is an extra cell at the end of the Boundless move grid. Other moves
+        // continue to use the DS cursor; only the extra cell is handled here.
+        if (boundlessPresentation)
+        {
+            using Mega = Gen5Strip::Black2MegaNav;
+            static_assert(Mega::A == (1u << KEY_A) && Mega::B == (1u << KEY_B) &&
+                          Mega::Right == (1u << KEY_RIGHT) && Mega::Left == (1u << KEY_LEFT) &&
+                          Mega::Up == (1u << KEY_UP) && Mega::Down == (1u << KEY_DOWN) && Mega::Y == (1u << KEY_Y));
+            const uint32_t lastMove = funcWatch.LastFrame(bw2.battleMove);
+            const bool shown = merged && scene.black2MegaShown && !paused && !swallowMenuButtons && !fdNav.open &&
+                !opt.lockstep && funcWatch.Ran(bw2.battle, 3) && funcWatch.Ran(bw2.battleMove, 2) &&
+                lastMove >= funcWatch.LastFrame(bw2.battleCommand) && lastMove >= funcWatch.LastFrame(bw2.battleTarget);
+            const bool oldFocus = bw2MegaNav.focused;
+            const u32* touchPixels = nds->GPU.Framebuffer[nds->GPU.FrontBuffer][1].get();
+            const bool rightEdge = shown && !oldFocus && (keys & Mega::Right) &&
+                Gen5Strip::Black2MegaAtRightEdge(touchPixels);
+            const uint32_t beforeMega = keys;
+            keys = bw2MegaNav.Update(keys, shown, rightEdge, touching);
+            if (opt.logSections && (oldFocus != bw2MegaNav.focused || ((keys & ~beforeMega) & Mega::Y)))
+                fprintf(stderr, "[mega-nav] frame %u: focused %d, toggle %d\n", frame,
+                        bw2MegaNav.focused, bool((keys & ~beforeMega) & Mega::Y));
         }
 
         // BATTLE BUTTONS: SUN AND MOON's command buttons (sm_buttons.h), in any DS game: the arrows
