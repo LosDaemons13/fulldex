@@ -48,6 +48,10 @@ extern "C" char __start__;
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdint.h>
+#include <libkern/OSCacheControl.h>
 #endif
 #endif
 
@@ -79,6 +83,46 @@ static bool SsrIosTraced()
 #define P_TRACED 0x00000800
 #endif
     return (info.kp_proc.p_flag & P_TRACED) != 0;
+}
+
+static sigjmp_buf g_iosJitTestJump;
+static volatile sig_atomic_t g_iosJitTestSignal = 0;
+static void SsrIosJitTestHandler(int sig)
+{
+    g_iosJitTestSignal = sig;
+    siglongjmp(g_iosJitTestJump, 1);
+}
+
+static bool SsrIosJitSelfTest(void* rx, void* rw)
+{
+    uint32_t* w = (uint32_t*)rw;
+    w[0] = 0x52800540u; // mov w0, #42
+    w[1] = 0xD65F03C0u; // ret
+    sys_cache_control(kCacheFunctionPrepareForExecution, rx, 8);
+    fprintf(stderr, "[jit] iOS: self-test: reads back %08X %08X at the executable view\n",
+            ((volatile uint32_t*)rx)[0], ((volatile uint32_t*)rx)[1]);
+    fflush(stderr);
+
+    struct sigaction sa = {}, old[4] = {};
+    const int sigs[4] = { SIGSEGV, SIGBUS, SIGTRAP, SIGILL };
+    sa.sa_handler = SsrIosJitTestHandler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_NODEFER;
+    for (int i = 0; i < 4; i++) sigaction(sigs[i], &sa, &old[i]);
+    int result = -1;
+    g_iosJitTestSignal = 0;
+    if (sigsetjmp(g_iosJitTestJump, 1) == 0)
+        result = ((int (*)())rx)();
+    for (int i = 0; i < 4; i++) sigaction(sigs[i], &old[i], nullptr);
+
+    w[0] = w[1] = 0xD4200000u; // (back to brk #0, as Compiler::Reset leaves it)
+    sys_cache_control(kCacheFunctionPrepareForExecution, rx, 8);
+    if (g_iosJitTestSignal)
+        fprintf(stderr, "[jit] iOS: self-test: signal %d when running the code\n", (int)g_iosJitTestSignal);
+    else
+        fprintf(stderr, "[jit] iOS: self-test: returned %d (42 expected)\n", result);
+    fflush(stderr);
+    return !g_iosJitTestSignal && result == 42;
 }
 
 // Makes the JIT's code memory once (the launcher calls it before a game starts, and passes --jit
@@ -113,10 +157,19 @@ extern "C" bool SsrIosJitPrepare()
         vm_deallocate(mach_task_self(), rw, SsrIosJitSize);
         return false;
     }
-    g_iosJitRX = rx;
-    g_iosJitRW = (void*)rw;
     fprintf(stderr, "[jit] iOS: code memory at %p, writable view at %p (%zu MB)\n", rx, (void*)rw, SsrIosJitSize >> 20);
     fflush(stderr);
+    // A test before any game runs on it: "mov w0, #42; ret" written through the writable view and
+    // called at the executable one. If iOS will not run it (a fault or a trap), the JIT is left off
+    // and the interpreter plays, instead of a black screen.
+    if (!SsrIosJitSelfTest(rx, (void*)rw))
+    {
+        fprintf(stderr, "[jit] iOS: the code memory cannot run code: interpreter\n");
+        fflush(stderr);
+        return false;
+    }
+    g_iosJitRX = rx;
+    g_iosJitRW = (void*)rw;
     return true;
 }
 #endif
@@ -813,6 +866,18 @@ void Compiler::Comp_BranchSpecialBehaviour(bool taken)
 
 JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[], int instrsCount, bool hasMemInstr)
 {
+#ifdef SSR_IOS_JIT
+    // (iOS: how far the JIT gets, in game.log: whether it compiles and comes back to compile more.)
+    {
+        static unsigned compiled = 0;
+        compiled++;
+        if (compiled == 1 || compiled == 10 || compiled == 100 || compiled == 1000 || compiled == 10000 || compiled == 100000)
+        {
+            fprintf(stderr, "[jit] iOS: %u blocks compiled (ARM%d, code at %p)\n", compiled, cpu->Num ? 7 : 9, (void*)GetRXPtr());
+            fflush(stderr);
+        }
+    }
+#endif
     if (JitMemMainSize - GetCodeOffset() < 1024 * 16)
     {
         Log(LogLevel::Debug, "JIT near memory full, resetting...\n");
