@@ -1160,9 +1160,15 @@ void ARMJIT::ResetBlockCache() noexcept
     JITCompiler.Reset();
 }
 
+// (iOS: the JIT writes through a second, writable view of its code memory, so there is nothing to
+// switch; pthread_jit_write_protect_np is macOS only.)
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 void ARMJIT::JitEnableWrite() noexcept
 {
-    #if defined(__APPLE__) && defined(__aarch64__)
+    #if defined(__APPLE__) && defined(__aarch64__) && !TARGET_OS_IPHONE
         if (__builtin_available(macOS 11.0, *))
             pthread_jit_write_protect_np(false);
     #elif defined(__NetBSD__)
@@ -1172,7 +1178,7 @@ void ARMJIT::JitEnableWrite() noexcept
 
 void ARMJIT::JitEnableExecute() noexcept
 {
-    #if defined(__APPLE__) && defined(__aarch64__)
+    #if defined(__APPLE__) && defined(__aarch64__) && !TARGET_OS_IPHONE
         if (__builtin_available(macOS 11.0, *))
             pthread_jit_write_protect_np(true);
     #elif defined(__NetBSD__)

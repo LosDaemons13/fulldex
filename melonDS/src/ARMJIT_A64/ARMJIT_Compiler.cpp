@@ -41,6 +41,86 @@ extern "C" void ARM_Ret();
 extern "C" char __start__;
 #endif
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#define SSR_IOS_JIT 1
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+#endif
+#endif
+
+#ifdef SSR_IOS_JIT
+// iOS: an app may only run code it makes while a debugger is attached, and on TXM devices (A15 and
+// later on iOS 26+) only from pages the debugger itself prepared. StikDebug's universal.js script
+// answers "brk #0xf00d" with x16 = 1 (JIT26PrepareRegion): with x0 = 0 it allocates x1 bytes of
+// executable memory, prepares every page and returns its address in x0. The JIT then writes its
+// code through a second, writable view of the same memory (vm_remap), as on the Switch.
+extern "C" __attribute__((noinline, naked)) void* SsrJit26PrepareRegion(void* addr, size_t len)
+{
+    asm volatile("mov x16, #1\n"
+                 "brk #0xf00d\n"
+                 "ret");
+}
+
+static constexpr size_t SsrIosJitSize = melonDS::ARMJIT_Global::CodeMemorySliceSize;
+static void* g_iosJitRX = nullptr;
+static void* g_iosJitRW = nullptr;
+
+// Whether a debugger (StikDebug) is attached right now: without one, the brk would kill the app.
+static bool SsrIosTraced()
+{
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid() };
+    struct kinfo_proc info = {};
+    size_t size = sizeof(info);
+    if (sysctl(mib, 4, &info, &size, nullptr, 0) != 0) return false;
+#ifndef P_TRACED
+#define P_TRACED 0x00000800
+#endif
+    return (info.kp_proc.p_flag & P_TRACED) != 0;
+}
+
+// Makes the JIT's code memory once (the launcher calls it before a game starts, and passes --jit
+// only when it worked; otherwise the interpreter plays, as before).
+extern "C" bool SsrIosJitPrepare()
+{
+    if (g_iosJitRX && g_iosJitRW) return true;
+    if (!SsrIosTraced())
+    {
+        fprintf(stderr, "[jit] iOS: no debugger attached (start the app from StikDebug for the JIT): interpreter\n");
+        return false;
+    }
+    void* rx = SsrJit26PrepareRegion(nullptr, SsrIosJitSize);
+    if (!rx || (uintptr_t)rx == 0xE0000069u)
+    {
+        fprintf(stderr, "[jit] iOS: the debugger prepared no code memory (%p): interpreter\n", rx);
+        return false;
+    }
+    vm_address_t rw = 0;
+    vm_prot_t cur = 0, max = 0;
+    kern_return_t kr = vm_remap(mach_task_self(), &rw, SsrIosJitSize, 0, VM_FLAGS_ANYWHERE, mach_task_self(),
+                                (vm_address_t)rx, FALSE, &cur, &max, VM_INHERIT_NONE);
+    if (kr != KERN_SUCCESS)
+    {
+        fprintf(stderr, "[jit] iOS: vm_remap failed (%d): interpreter\n", (int)kr);
+        return false;
+    }
+    kr = vm_protect(mach_task_self(), rw, SsrIosJitSize, FALSE, VM_PROT_READ | VM_PROT_WRITE);
+    if (kr != KERN_SUCCESS)
+    {
+        fprintf(stderr, "[jit] iOS: the writable view cannot be made writable (%d): interpreter\n", (int)kr);
+        vm_deallocate(mach_task_self(), rw, SsrIosJitSize);
+        return false;
+    }
+    g_iosJitRX = rx;
+    g_iosJitRW = (void*)rw;
+    fprintf(stderr, "[jit] iOS: code memory at %p, writable view at %p (%zu MB)\n", rx, (void*)rw, SsrIosJitSize >> 20);
+    fflush(stderr);
+    return true;
+}
+#endif
+
 namespace melonDS
 {
 
@@ -297,6 +377,18 @@ Compiler::Compiler(melonDS::NDS& nds) : Arm64Gen::ARM64XEmitter(), NDS(nds)
 
     SetCodeBase((u8*)JitRWStart, (u8*)JitRXStart);
     JitMemMainSize = JitMemSize;
+#elif defined(SSR_IOS_JIT)
+    // (iOS: the memory StikDebug prepared, SsrIosJitPrepare; kept for the program's life.)
+    ARMJIT_Global::Init();
+    CodeMemBase = nullptr;
+    if (!SsrIosJitPrepare())
+    {
+        fprintf(stderr, "[jit] iOS: no code memory for the JIT\n");
+        fflush(stderr);
+        abort();
+    }
+    SetCodeBase((u8*)g_iosJitRW, (u8*)g_iosJitRX);
+    JitMemMainSize = SsrIosJitSize;
 #else
     ARMJIT_Global::Init();
 

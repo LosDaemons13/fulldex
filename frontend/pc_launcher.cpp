@@ -100,6 +100,9 @@ static void StartListKeyboard() { SDL_StartTextInput(); }
 #include "gba_games.h" // Pokemon GBA Widescreen, built in: its GBA games (CMakeLists.txt, SSR_GBA_DIR)
 #include "gba_ra.h"    // RetroAchievements for those games, the same account as the DS games
 #endif
+#if defined(SSR_IOS) && defined(JIT_ENABLED)
+extern "C" bool SsrIosJitPrepare(); // (melonDS/src/ARMJIT_A64/ARMJIT_Compiler.cpp)
+#endif
 
 // How many chunks the program's SoulSilver tables have (none in a build without them).
 extern const uint32_t rc_num_chunks;
@@ -4875,6 +4878,10 @@ bool Start(int& argc, char**& argv)
 #ifndef SSR_IOS
     // (melonDS's JIT; iOS lets no app make code as it runs, so there the interpreter plays.)
     g_args.push_back("--jit");
+#elif defined(JIT_ENABLED)
+    // (iOS: the JIT only when the app was started from StikDebug, whose debugger prepares its code
+    // memory (ARMJIT_A64/ARMJIT_Compiler.cpp, SsrIosJitPrepare); otherwise the interpreter.)
+    if (SsrIosJitPrepare()) g_args.push_back("--jit");
 #endif
     // SoulSilver and HeartGold take their layouts from the program's own tables and must not be
     // given a function table (one switches to the Black games' layouts); the others take theirs.
